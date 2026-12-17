@@ -25,6 +25,25 @@ jobs:
         with:
           gradle-version: '8.9'
 
+      - name: Set up the signing key
+        env:
+          KEYSTORE_B64: ${{ secrets.DNS_KEYSTORE_B64 }}
+          STORE_PASSWORD: ${{ secrets.DNS_STORE_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE_B64" ] || [ -z "$STORE_PASSWORD" ]; then
+            echo "::error::Signing secrets are missing: add DNS_KEYSTORE_B64 and DNS_STORE_PASSWORD in the repository settings."
+            exit 1
+          fi
+          mkdir -p "$RUNNER_TEMP/signing"
+          printf '%s' "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/signing/dnsshield-release.jks"
+          {
+            echo "storeFile=$RUNNER_TEMP/signing/dnsshield-release.jks"
+            echo "storePassword=$STORE_PASSWORD"
+            echo "keyAlias=dnsshield"
+            echo "keyPassword=$STORE_PASSWORD"
+          } > "$RUNNER_TEMP/signing/keystore.properties"
+          echo "DNS_KEYSTORE_PROPS=$RUNNER_TEMP/signing/keystore.properties" >> "$GITHUB_ENV"
+
       - name: Build release APK
         run: gradle --no-daemon assembleRelease
 
