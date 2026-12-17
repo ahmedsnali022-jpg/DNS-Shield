@@ -1,4 +1,4 @@
-package com.ahmedsnali022.dnslock
+package com.ahmedsnali022.dnsshield
 
 /**
  * Just enough IPv4 + UDP + DNS to take a DNS query off the tun device and put

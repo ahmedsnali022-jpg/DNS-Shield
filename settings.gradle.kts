@@ -11,5 +11,5 @@ dependencyResolutionManagement {
         mavenCentral()
     }
 }
-rootProject.name = "DNSLock"
+rootProject.name = "DNS-Shield"
 include(":app")

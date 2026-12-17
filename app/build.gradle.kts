@@ -4,11 +4,11 @@ plugins {
 }
 
 android {
-    namespace = "com.ahmedsnali022.dnslock"
+    namespace = "com.ahmedsnali022.dnsshield"
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.ahmedsnali022.dnslock"
+        applicationId = "com.ahmedsnali022.dnsshield"
         minSdk = 26
         targetSdk = 35
         versionCode = 1
@@ -17,7 +17,7 @@ android {
 
     signingConfigs {
         create("release") {
-            storeFile = file("dnslock-release.jks")
+            storeFile = file("dnsshield-release.jks")
             storePassword = "dnslock2026"
             keyAlias = "dnslock"
             keyPassword = "dnslock2026"

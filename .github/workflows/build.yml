@@ -1,4 +1,4 @@
-name: Build DNSLock APK
+name: Build DNS Shield APK
 
 on:
   push:
@@ -31,17 +31,17 @@ jobs:
       - name: Collect APK
         run: |
           mkdir -p out
-          cp app/build/outputs/apk/release/app-release.apk out/DNSLock.apk
+          cp app/build/outputs/apk/release/app-release.apk out/DNS-Shield.apk
           ls -l out
 
       - name: Publish release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: build-${{ github.run_number }}
-          name: DNSLock build ${{ github.run_number }}
+          name: DNS Shield build ${{ github.run_number }}
           fail_on_unmatched_files: true
           body: |
-            DNSLock: DNS-only VPN.
+            DNS Shield: DNS-only VPN.
 
             Only DNS goes through the tunnel (a single /32 route to the resolver), so the rest of the phone keeps its normal connection. DNS is resolved over HTTPS (DoH) at https://dns.nextdns.io/ba6bf7, changeable in the app.
-          files: out/DNSLock.apk
+          files: out/DNS-Shield.apk

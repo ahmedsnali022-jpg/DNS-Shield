@@ -1,4 +1,4 @@
-package com.ahmedsnali022.dnslock
+package com.ahmedsnali022.dnsshield
 
 import android.app.Notification
 import android.app.NotificationChannel
@@ -50,7 +50,7 @@ class DnsVpnService : VpnService() {
     }
 
     override fun onRevoke() {
-        stopVpn("Another app took over the VPN, so DNSLock stopped.")
+        stopVpn("Another app took over the VPN, so DNS Shield stopped.")
         super.onRevoke()
     }
 
@@ -75,19 +75,19 @@ class DnsVpnService : VpnService() {
 
         val endpoint = prefs.dohUrl
         if (!endpoint.startsWith("https://", ignoreCase = true)) {
-            fail("The DNS over HTTPS address must start with https://. Open DNSLock and save a valid address.")
+            fail("The DNS over HTTPS address must start with https://. Open DNS Shield and save a valid address.")
             return
         }
 
         val builder = Builder()
-            .setSession("DNSLock")
+            .setSession("DNS Shield")
             .setMtu(1500)
             .addAddress(VPN_ADDRESS, 32)
             .addDnsServer(DNS_ADDRESS)
             .addRoute(DNS_ADDRESS, 32)
         builder.setBlocking(true)
 
-        // DNSLock itself must stay outside the tunnel, or its own DoH lookups
+        // DNS Shield itself must stay outside the tunnel, or its own DoH lookups
         // would come back to it and loop.
         try {
             builder.addDisallowedApplication(packageName)
@@ -107,7 +107,7 @@ class DnsVpnService : VpnService() {
             null
         }
         if (established == null) {
-            fail("Android did not let the VPN start. Open DNSLock and press Start again.")
+            fail("Android did not let the VPN start. Open DNS Shield and press Start again.")
             return
         }
 
@@ -155,7 +155,7 @@ class DnsVpnService : VpnService() {
                 }
             }
         }.apply {
-            name = "dnslock-reader"
+            name = "dnsshield-reader"
             isDaemon = true
             start()
         }
@@ -196,9 +196,9 @@ class DnsVpnService : VpnService() {
                 PendingIntent.FLAG_IMMUTABLE
             )
             val notification = Notification.Builder(this, CHANNEL_ID)
-                .setContentTitle("DNSLock could not start")
+                .setContentTitle("DNS Shield could not start")
                 .setContentText(message)
-                .setSmallIcon(android.R.drawable.stat_notify_error)
+                .setSmallIcon(R.drawable.ic_stat_shield)
                 .setAutoCancel(true)
                 .setContentIntent(open)
                 .build()
@@ -209,7 +209,7 @@ class DnsVpnService : VpnService() {
 
     private fun createChannel() {
         val manager = getSystemService(NotificationManager::class.java)
-        val channel = NotificationChannel(CHANNEL_ID, "DNSLock", NotificationManager.IMPORTANCE_LOW)
+        val channel = NotificationChannel(CHANNEL_ID, "DNS Shield", NotificationManager.IMPORTANCE_LOW)
         channel.setShowBadge(false)
         manager.createNotificationChannel(channel)
     }
@@ -228,9 +228,9 @@ class DnsVpnService : VpnService() {
             PendingIntent.FLAG_IMMUTABLE
         )
         return Notification.Builder(this, CHANNEL_ID)
-            .setContentTitle("DNSLock")
+            .setContentTitle("DNS Shield")
             .setContentText(text)
-            .setSmallIcon(android.R.drawable.ic_lock_lock)
+            .setSmallIcon(R.drawable.ic_stat_shield)
             .setOngoing(true)
             .setShowWhen(false)
             .setContentIntent(open)
@@ -244,11 +244,11 @@ class DnsVpnService : VpnService() {
     }
 
     companion object {
-        const val ACTION_START = "com.ahmedsnali022.dnslock.action.START"
-        const val ACTION_STOP = "com.ahmedsnali022.dnslock.action.STOP"
-        const val ACTION_RESTART = "com.ahmedsnali022.dnslock.action.RESTART"
+        const val ACTION_START = "com.ahmedsnali022.dnsshield.action.START"
+        const val ACTION_STOP = "com.ahmedsnali022.dnsshield.action.STOP"
+        const val ACTION_RESTART = "com.ahmedsnali022.dnsshield.action.RESTART"
 
-        private const val CHANNEL_ID = "dnslock"
+        private const val CHANNEL_ID = "dnsshield"
         private const val NOTIFICATION_ID = 1
         private const val PROBLEM_NOTIFICATION_ID = 2
 

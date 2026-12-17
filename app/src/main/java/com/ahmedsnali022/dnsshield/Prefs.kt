@@ -1,4 +1,4 @@
-package com.ahmedsnali022.dnslock
+package com.ahmedsnali022.dnsshield
 
 import android.content.Context
 import android.content.SharedPreferences
@@ -10,13 +10,13 @@ import android.content.SharedPreferences
 class Prefs(context: Context) {
 
     private val sp: SharedPreferences =
-        context.applicationContext.getSharedPreferences("dnslock", Context.MODE_PRIVATE)
+        context.applicationContext.getSharedPreferences("dnsshield", Context.MODE_PRIVATE)
 
     var dohUrl: String
         get() = sp.getString(KEY_DOH, DEFAULT_DOH)?.trim()?.takeIf { it.isNotEmpty() } ?: DEFAULT_DOH
         set(value) = sp.edit().putString(KEY_DOH, value.trim()).apply()
 
-    /** True while the user wants DNSLock running (used to restart it after a reboot). */
+    /** True while the user wants DNS Shield running (used to restart it after a reboot). */
     var enabled: Boolean
         get() = sp.getBoolean(KEY_ENABLED, false)
         set(value) = sp.edit().putBoolean(KEY_ENABLED, value).apply()

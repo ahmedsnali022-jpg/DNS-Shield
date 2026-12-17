@@ -1,4 +1,4 @@
-package com.ahmedsnali022.dnslock
+package com.ahmedsnali022.dnsshield
 
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
@@ -24,7 +24,7 @@ class DohResolver(private val endpoint: String) {
             connection.doOutput = true
             connection.setRequestProperty("Content-Type", "application/dns-message")
             connection.setRequestProperty("Accept", "application/dns-message")
-            connection.setRequestProperty("User-Agent", "DNSLock/1.0")
+            connection.setRequestProperty("User-Agent", "DNSShield/1.0")
             connection.setFixedLengthStreamingMode(query.size)
             connection.outputStream.use { it.write(query) }
             if (connection.responseCode != HttpURLConnection.HTTP_OK) {

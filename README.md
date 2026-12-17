@@ -1,4 +1,4 @@
-# DNSLock
+# DNS Shield
 
 A deliberately tiny DNS-only VPN for Android.
 
@@ -19,7 +19,7 @@ No native code, no tunnel library, no SOCKS. Plain Kotlin: `VpnService`, `HttpsU
 ## Build
 
 GitHub Actions builds a signed release APK on every push to `main` and attaches it to a
-release. Download: `.../releases/latest/download/DNSLock.apk`.
+release. Download: `.../releases/latest/download/DNS-Shield.apk`.
 
 Locally: `gradle assembleRelease` (JDK 17, Android SDK 35).
 

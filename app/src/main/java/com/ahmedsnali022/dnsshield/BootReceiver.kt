@@ -1,11 +1,11 @@
-package com.ahmedsnali022.dnslock
+package com.ahmedsnali022.dnsshield
 
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.os.Build
 
-/** Puts DNSLock back on after a reboot, but only if the user left it on. */
+/** Puts DNS Shield back on after a reboot, but only if the user left it on. */
 class BootReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent?) {

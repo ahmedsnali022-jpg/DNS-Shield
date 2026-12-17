@@ -1,4 +1,4 @@
-package com.ahmedsnali022.dnslock
+package com.ahmedsnali022.dnsshield
 
 import android.Manifest
 import android.app.Activity
@@ -76,7 +76,7 @@ class MainActivity : Activity() {
         root.setBackgroundColor(Color.WHITE)
 
         val title = TextView(this)
-        title.text = "DNSLock"
+        title.text = "DNS Shield"
         title.textSize = 26f
         title.setTypeface(null, Typeface.BOLD)
         title.setTextColor(Color.parseColor("#111111"))
@@ -150,7 +150,7 @@ class MainActivity : Activity() {
         root.addView(urlHint)
 
         val appsLabel = TextView(this)
-        appsLabel.text = "Apps that skip DNSLock"
+        appsLabel.text = "Apps that skip DNS Shield"
         appsLabel.textSize = 16f
         appsLabel.setTypeface(null, Typeface.BOLD)
         appsLabel.setTextColor(Color.parseColor("#111111"))
@@ -187,7 +187,7 @@ class MainActivity : Activity() {
                 statusView.text = "\u25CF Running"
                 statusView.setTextColor(Color.parseColor("#15803D"))
                 detailView.text = "All DNS queries are going to " + prefs.dohUrl
-                toggleButton.text = "Stop DNSLock"
+                toggleButton.text = "Stop DNS Shield"
             }
             error != null -> {
                 statusView.text = "\u25CF Failed"
@@ -199,7 +199,7 @@ class MainActivity : Activity() {
                 statusView.text = "\u25CF Stopped"
                 statusView.setTextColor(Color.parseColor("#9CA3AF"))
                 detailView.text = "DNS filtering is off. Your phone is using its normal DNS."
-                toggleButton.text = "Start DNSLock"
+                toggleButton.text = "Start DNS Shield"
             }
         }
         updatePrivateDnsNote(running)
@@ -223,7 +223,7 @@ class MainActivity : Activity() {
             }
             val name = if (specifier.isNullOrBlank()) "" else " (" + specifier + ")"
             privateDnsView.text = "Private DNS is on in Android settings" + name +
-                ", so the phone sends its DNS there instead of to DNSLock. Turn Private DNS off to use DNSLock."
+                ", so the phone sends its DNS there instead of to DNS Shield. Turn Private DNS off to use DNS Shield."
             privateDnsView.visibility = View.VISIBLE
         } else {
             privateDnsView.visibility = View.GONE
