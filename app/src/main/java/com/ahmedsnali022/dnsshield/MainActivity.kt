@@ -2,6 +2,7 @@ package com.ahmedsnali022.dnsshield
 
 import android.Manifest
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
@@ -12,6 +13,8 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
+import android.net.Uri
 import android.provider.Settings
 import android.text.InputType
 import android.view.Gravity
@@ -26,16 +29,25 @@ import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
 
-/** One screen: status, start/stop, the DoH address, and the app exclusion list. */
+/**
+ * Two screens at most: the lock (or the first-run password) and the one
+ * settings screen. Stopping the VPN and changing any setting ask for the
+ * password; starting the VPN does not.
+ */
 class MainActivity : Activity() {
 
     private lateinit var prefs: Prefs
-    private lateinit var statusView: TextView
-    private lateinit var detailView: TextView
-    private lateinit var privateDnsView: TextView
-    private lateinit var urlField: EditText
-    private lateinit var toggleButton: Button
-    private lateinit var appsContainer: LinearLayout
+    private var unlocked = false
+    private var suppressRelock = false
+    private var settingsVisible = false
+    private var applyingToggle = false
+
+    private var statusView: TextView? = null
+    private var detailView: TextView? = null
+    private var privateDnsView: TextView? = null
+    private var urlField: EditText? = null
+    private var toggleButton: Button? = null
+    private var appsContainer: LinearLayout? = null
 
     private val handler = Handler(Looper.getMainLooper())
     private var restartPending = false
@@ -50,71 +62,213 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         prefs = Prefs(this)
-        setContentView(buildLayout())
         askForNotificationPermission()
-        loadApps()
     }
 
-    override fun onResume() {
-        super.onResume()
-        urlField.setText(prefs.dohUrl)
-        updateStatus()
-        handler.post(statusTicker)
+    override fun onStart() {
+        super.onStart()
+        if (!unlocked) {
+            if (prefs.hasPassword()) showLock() else showSetPassword()
+        }
     }
 
-    override fun onPause() {
-        super.onPause()
+    override fun onStop() {
+        super.onStop()
+        if (suppressRelock) {
+            suppressRelock = false
+            return
+        }
+        unlocked = false
+        settingsVisible = false
         handler.removeCallbacks(statusTicker)
     }
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
-    private fun buildLayout(): View {
+    private fun screen(): LinearLayout {
         val root = LinearLayout(this)
         root.orientation = LinearLayout.VERTICAL
-        root.setPadding(dp(20), dp(24), dp(20), dp(28))
+        root.setPadding(dp(20), dp(28), dp(20), dp(28))
         root.setBackgroundColor(Color.WHITE)
+        return root
+    }
 
-        val title = TextView(this)
-        title.text = "DNS Shield"
-        title.textSize = 26f
-        title.setTypeface(null, Typeface.BOLD)
-        title.setTextColor(Color.parseColor("#111111"))
-        root.addView(title)
+    private fun addHeader(root: LinearLayout, title: String, subtitle: String) {
+        val titleView = TextView(this)
+        titleView.text = title
+        titleView.textSize = 26f
+        titleView.setTypeface(null, Typeface.BOLD)
+        titleView.setTextColor(Color.parseColor("#111111"))
+        root.addView(titleView)
 
-        val subtitle = TextView(this)
-        subtitle.text = "One DNS address for the whole phone. Only DNS goes through it; everything else keeps using your normal connection."
-        subtitle.textSize = 13f
-        subtitle.setTextColor(Color.parseColor("#666666"))
-        subtitle.setPadding(0, dp(6), 0, 0)
-        root.addView(subtitle)
+        val subtitleView = TextView(this)
+        subtitleView.text = subtitle
+        subtitleView.textSize = 13f
+        subtitleView.setTextColor(Color.parseColor("#666666"))
+        subtitleView.setPadding(0, dp(6), 0, 0)
+        root.addView(subtitleView)
+    }
 
-        statusView = TextView(this)
-        statusView.textSize = 20f
-        statusView.setTypeface(null, Typeface.BOLD)
-        statusView.setPadding(0, dp(24), 0, 0)
-        root.addView(statusView)
+    private fun passwordField(hint: String): EditText {
+        val field = EditText(this)
+        field.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+        field.hint = hint
+        field.textSize = 16f
+        field.setSingleLine(true)
+        return field
+    }
 
-        detailView = TextView(this)
-        detailView.textSize = 13f
-        detailView.setTextColor(Color.parseColor("#666666"))
-        detailView.setPadding(0, dp(4), 0, 0)
-        root.addView(detailView)
+    private fun messageView(): TextView {
+        val view = TextView(this)
+        view.textSize = 13f
+        view.setTextColor(Color.parseColor("#B91C1C"))
+        view.setPadding(0, dp(8), 0, 0)
+        view.visibility = View.GONE
+        return view
+    }
 
-        privateDnsView = TextView(this)
-        privateDnsView.textSize = 13f
-        privateDnsView.setTextColor(Color.parseColor("#B45309"))
-        privateDnsView.setPadding(0, dp(10), 0, 0)
-        privateDnsView.visibility = View.GONE
-        root.addView(privateDnsView)
+    private fun button(text: String, height: Int = 54): Button {
+        val b = Button(this)
+        b.text = text
+        b.textSize = 17f
+        val params = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(height))
+        params.topMargin = dp(16)
+        b.layoutParams = params
+        return b
+    }
 
-        toggleButton = Button(this)
-        val toggleParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(56))
-        toggleParams.topMargin = dp(18)
-        toggleButton.layoutParams = toggleParams
-        toggleButton.textSize = 17f
-        toggleButton.setOnClickListener { onToggleClicked() }
-        root.addView(toggleButton)
+    private fun wrapInScroll(root: LinearLayout): View {
+        val scroll = ScrollView(this)
+        scroll.isFillViewport = true
+        scroll.addView(
+            root,
+            ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        )
+        return scroll
+    }
+
+    // ---------- first run: set a password ----------
+
+    private fun showSetPassword() {
+        settingsVisible = false
+        handler.removeCallbacks(statusTicker)
+        val root = screen()
+        addHeader(
+            root,
+            "DNS Shield",
+            "Set a password first. It is asked for when the app is opened, when the VPN is stopped, and when any setting is changed."
+        )
+
+        val first = passwordField("New password")
+        root.addView(first, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(24) })
+        val second = passwordField("Repeat password")
+        root.addView(second, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) })
+
+        val message = messageView()
+        root.addView(message)
+
+        val save = button("Save password")
+        save.setOnClickListener {
+            val a = first.text.toString()
+            val b = second.text.toString()
+            when {
+                a.length < 4 -> {
+                    message.text = "Use at least 4 characters."
+                    message.visibility = View.VISIBLE
+                }
+                a != b -> {
+                    message.text = "The two passwords do not match."
+                    message.visibility = View.VISIBLE
+                }
+                else -> {
+                    PasswordStore.setPassword(prefs, a)
+                    unlocked = true
+                    showSettings()
+                }
+            }
+        }
+        root.addView(save)
+
+        setContentView(wrapInScroll(root))
+    }
+
+    // ---------- the lock ----------
+
+    private fun showLock() {
+        settingsVisible = false
+        handler.removeCallbacks(statusTicker)
+        val root = screen()
+        addHeader(root, "DNS Shield", "Enter the password to open DNS Shield.")
+
+        val field = passwordField("Password")
+        root.addView(field, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(24) })
+
+        val message = messageView()
+        root.addView(message)
+
+        val unlock = button("Unlock")
+        unlock.setOnClickListener {
+            if (PasswordStore.verify(prefs, field.text.toString())) {
+                unlocked = true
+                showSettings()
+            } else {
+                message.text = "Wrong password."
+                message.visibility = View.VISIBLE
+                field.setText("")
+            }
+        }
+        root.addView(unlock)
+
+        setContentView(wrapInScroll(root))
+        field.requestFocus()
+    }
+
+    // ---------- the settings screen ----------
+
+    private fun showSettings() {
+        settingsVisible = true
+        statusView = null
+        detailView = null
+        privateDnsView = null
+        urlField = null
+        toggleButton = null
+        appsContainer = null
+
+        val root = screen()
+        addHeader(
+            root,
+            "DNS Shield",
+            "One DNS address for the whole phone. Only DNS goes through it; everything else keeps using your normal connection."
+        )
+
+        val status = TextView(this)
+        status.textSize = 20f
+        status.setTypeface(null, Typeface.BOLD)
+        status.setPadding(0, dp(24), 0, 0)
+        root.addView(status)
+        statusView = status
+
+        val detail = TextView(this)
+        detail.textSize = 13f
+        detail.setTextColor(Color.parseColor("#666666"))
+        detail.setPadding(0, dp(4), 0, 0)
+        root.addView(detail)
+        detailView = detail
+
+        val privateDns = TextView(this)
+        privateDns.textSize = 13f
+        privateDns.setTextColor(Color.parseColor("#B45309"))
+        privateDns.setPadding(0, dp(10), 0, 0)
+        privateDns.visibility = View.GONE
+        root.addView(privateDns)
+        privateDnsView = privateDns
+
+        addBatteryBlock(root)
+
+        val toggle = button("Start DNS Shield", 56)
+        toggle.setOnClickListener { onToggleClicked() }
+        root.addView(toggle)
+        toggleButton = toggle
 
         val urlLabel = TextView(this)
         urlLabel.text = "DNS over HTTPS address"
@@ -126,12 +280,14 @@ class MainActivity : Activity() {
         val urlRow = LinearLayout(this)
         urlRow.orientation = LinearLayout.HORIZONTAL
         urlRow.gravity = Gravity.CENTER_VERTICAL
-        urlField = EditText(this)
-        urlField.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
-        urlField.textSize = 14f
-        urlField.setSingleLine(true)
-        urlField.hint = Prefs.DEFAULT_DOH
-        urlRow.addView(urlField, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        val field = EditText(this)
+        field.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+        field.textSize = 14f
+        field.setSingleLine(true)
+        field.hint = Prefs.DEFAULT_DOH
+        field.setText(prefs.dohUrl)
+        urlRow.addView(field, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        urlField = field
 
         val saveButton = Button(this)
         saveButton.text = "Save"
@@ -158,56 +314,91 @@ class MainActivity : Activity() {
         root.addView(appsLabel)
 
         val appsHint = TextView(this)
-        appsHint.text = "Switch an app on to let it use its own DNS. Changes apply straight away."
+        appsHint.text = "Switch an app on to let it use its own DNS. Changing this asks for the password."
         appsHint.textSize = 12f
         appsHint.setTextColor(Color.parseColor("#999999"))
         appsHint.setPadding(0, dp(4), 0, dp(8))
         root.addView(appsHint)
 
-        appsContainer = LinearLayout(this)
-        appsContainer.orientation = LinearLayout.VERTICAL
-        root.addView(appsContainer)
+        val container = LinearLayout(this)
+        container.orientation = LinearLayout.VERTICAL
+        root.addView(container)
+        appsContainer = container
 
-        val scroll = ScrollView(this)
-        scroll.isFillViewport = true
-        scroll.addView(
-            root,
-            ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-        )
-        return scroll
+        setContentView(wrapInScroll(root))
+        updateStatus()
+        handler.removeCallbacks(statusTicker)
+        handler.post(statusTicker)
+        loadApps()
+    }
+
+    private fun addBatteryBlock(root: LinearLayout) {
+        val power = getSystemService(PowerManager::class.java)
+        if (power != null && power.isIgnoringBatteryOptimizations(packageName)) return
+
+        val note = TextView(this)
+        note.text = "Android may stop DNS Shield in the background to save power. Allow it to run without battery limits so it keeps filtering."
+        note.textSize = 13f
+        note.setTextColor(Color.parseColor("#B45309"))
+        note.setPadding(0, dp(14), 0, 0)
+        root.addView(note)
+
+        val allow = button("Allow background running", 46)
+        allow.textSize = 15f
+        allow.setOnClickListener {
+            suppressRelock = true
+            try {
+                startActivity(
+                    Intent(
+                        Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                        Uri.parse("package:" + packageName)
+                    )
+                )
+            } catch (_: Throwable) {
+                try {
+                    startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+                } catch (_: Throwable) {
+                }
+            }
+        }
+        root.addView(allow)
     }
 
     // ---------- status ----------
 
     private fun updateStatus() {
+        val status = statusView ?: return
+        val detail = detailView ?: return
+        val toggle = toggleButton ?: return
         val running = prefs.isRunning()
         val error = prefs.lastError()
         when {
             running -> {
-                statusView.text = "\u25CF Running"
-                statusView.setTextColor(Color.parseColor("#15803D"))
-                detailView.text = "All DNS queries are going to " + prefs.dohUrl
-                toggleButton.text = "Stop DNS Shield"
+                status.text = "\u25CF Running"
+                status.setTextColor(Color.parseColor("#15803D"))
+                detail.text = "All DNS queries are going to " + prefs.dohUrl
+                toggle.text = "Stop DNS Shield"
             }
             error != null -> {
-                statusView.text = "\u25CF Failed"
-                statusView.setTextColor(Color.parseColor("#B91C1C"))
-                detailView.text = error
-                toggleButton.text = "Try again"
+                status.text = "\u25CF Failed"
+                status.setTextColor(Color.parseColor("#B91C1C"))
+                detail.text = error
+                toggle.text = "Try again"
             }
             else -> {
-                statusView.text = "\u25CF Stopped"
-                statusView.setTextColor(Color.parseColor("#9CA3AF"))
-                detailView.text = "DNS filtering is off. Your phone is using its normal DNS."
-                toggleButton.text = "Start DNS Shield"
+                status.text = "\u25CF Stopped"
+                status.setTextColor(Color.parseColor("#9CA3AF"))
+                detail.text = "DNS filtering is off. Your phone is using its normal DNS."
+                toggle.text = "Start DNS Shield"
             }
         }
         updatePrivateDnsNote(running)
     }
 
     private fun updatePrivateDnsNote(running: Boolean) {
+        val view = privateDnsView ?: return
         if (!running) {
-            privateDnsView.visibility = View.GONE
+            view.visibility = View.GONE
             return
         }
         val mode = try {
@@ -222,22 +413,50 @@ class MainActivity : Activity() {
                 null
             }
             val name = if (specifier.isNullOrBlank()) "" else " (" + specifier + ")"
-            privateDnsView.text = "Private DNS is on in Android settings" + name +
+            view.text = "Private DNS is on in Android settings" + name +
                 ", so the phone sends its DNS there instead of to DNS Shield. Turn Private DNS off to use DNS Shield."
-            privateDnsView.visibility = View.VISIBLE
+            view.visibility = View.VISIBLE
         } else {
-            privateDnsView.visibility = View.GONE
+            view.visibility = View.GONE
         }
     }
 
     // ---------- actions ----------
 
+    private fun askPassword(reason: String, action: () -> Unit) {
+        val field = passwordField("Password")
+        val box = LinearLayout(this)
+        box.orientation = LinearLayout.VERTICAL
+        box.setPadding(dp(20), dp(4), dp(20), 0)
+        val text = TextView(this)
+        text.text = reason
+        text.textSize = 13f
+        text.setTextColor(Color.parseColor("#666666"))
+        box.addView(text)
+        box.addView(field)
+
+        AlertDialog.Builder(this)
+            .setTitle("Password")
+            .setView(box)
+            .setPositiveButton("OK") { _, _ ->
+                if (PasswordStore.verify(prefs, field.text.toString())) {
+                    action()
+                } else {
+                    Toast.makeText(this, "Wrong password.", Toast.LENGTH_SHORT).show()
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
     private fun onToggleClicked() {
         if (prefs.isRunning()) {
-            prefs.enabled = false
-            val intent = Intent(this, DnsVpnService::class.java).setAction(DnsVpnService.ACTION_STOP)
-            startService(intent)
-            handler.postDelayed({ updateStatus() }, 400)
+            askPassword("Stopping DNS Shield") {
+                prefs.enabled = false
+                val intent = Intent(this, DnsVpnService::class.java).setAction(DnsVpnService.ACTION_STOP)
+                startService(intent)
+                handler.postDelayed({ updateStatus() }, 400)
+            }
         } else {
             startVpn()
         }
@@ -246,6 +465,7 @@ class MainActivity : Activity() {
     private fun startVpn() {
         val permission = VpnService.prepare(this)
         if (permission != null) {
+            suppressRelock = true
             startActivityForResult(permission, REQUEST_VPN)
         } else {
             launchService()
@@ -255,6 +475,7 @@ class MainActivity : Activity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == REQUEST_VPN) {
+            suppressRelock = false
             if (resultCode == RESULT_OK) {
                 launchService()
             } else {
@@ -277,20 +498,31 @@ class MainActivity : Activity() {
     }
 
     private fun onSaveUrl() {
-        val typed = urlField.text.toString().trim()
+        val field = urlField ?: return
+        val typed = field.text.toString().trim()
         if (!typed.startsWith("https://", ignoreCase = true)) {
             Toast.makeText(this, "The address must start with https://", Toast.LENGTH_LONG).show()
             return
         }
-        prefs.dohUrl = typed
-        Toast.makeText(this, "Saved", Toast.LENGTH_SHORT).show()
-        if (prefs.isRunning()) restartSoon()
-        updateStatus()
+        askPassword("Changing the DNS address") {
+            prefs.dohUrl = typed
+            Toast.makeText(this, "Saved", Toast.LENGTH_SHORT).show()
+            if (prefs.isRunning()) restartSoon()
+            updateStatus()
+        }
     }
 
-    private fun onExcludeChanged(packageName: String, excluded: Boolean) {
-        prefs.setExcluded(packageName, excluded)
-        if (prefs.isRunning()) restartSoon()
+    private fun onExcludeChanged(packageName: String, toggle: Switch, wanted: Boolean) {
+        if (applyingToggle) return
+        if (wanted == prefs.excludedApps().contains(packageName)) return
+        toggle.isChecked = !wanted
+        askPassword("Changing which apps skip DNS Shield") {
+            prefs.setExcluded(packageName, wanted)
+            applyingToggle = true
+            toggle.isChecked = wanted
+            applyingToggle = false
+            if (prefs.isRunning()) restartSoon()
+        }
     }
 
     private fun restartSoon() {
@@ -342,13 +574,14 @@ class MainActivity : Activity() {
     }
 
     private fun fillApps(entries: List<Triple<String, String, Drawable?>>) {
-        appsContainer.removeAllViews()
+        val container = appsContainer ?: return
+        container.removeAllViews()
         if (entries.isEmpty()) {
             val empty = TextView(this)
             empty.text = "No apps found."
             empty.textSize = 13f
             empty.setTextColor(Color.parseColor("#999999"))
-            appsContainer.addView(empty)
+            container.addView(empty)
             return
         }
         val excluded = prefs.excludedApps()
@@ -372,10 +605,11 @@ class MainActivity : Activity() {
 
             val toggle = Switch(this)
             toggle.isChecked = excluded.contains(entry.first)
-            toggle.setOnCheckedChangeListener { _, isChecked -> onExcludeChanged(entry.first, isChecked) }
+            val pkg = entry.first
+            toggle.setOnCheckedChangeListener { _, isChecked -> onExcludeChanged(pkg, toggle, isChecked) }
             row.addView(toggle)
 
-            appsContainer.addView(row)
+            container.addView(row)
         }
     }
 

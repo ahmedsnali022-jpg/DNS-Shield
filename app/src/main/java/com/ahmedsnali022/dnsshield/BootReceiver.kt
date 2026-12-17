@@ -12,6 +12,7 @@ class BootReceiver : BroadcastReceiver() {
         val action = intent?.action ?: return
         if (action != Intent.ACTION_BOOT_COMPLETED && action != Intent.ACTION_MY_PACKAGE_REPLACED) return
         if (!Prefs(context).enabled) return
+        RingLog.add("boot: starting DNS Shield again")
 
         val serviceIntent = Intent(context, DnsVpnService::class.java).setAction(DnsVpnService.ACTION_START)
         try {

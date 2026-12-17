@@ -5,7 +5,8 @@ import android.content.SharedPreferences
 
 /**
  * The whole app's state: one DoH address, whether the user wants the VPN on,
- * which apps skip it, and the last status the service reported.
+ * which apps skip it, the last status the service reported, and the password
+ * verifier (never the password itself).
  */
 class Prefs(context: Context) {
 
@@ -38,6 +39,28 @@ class Prefs(context: Context) {
 
     fun lastError(): String? = sp.getString(KEY_ERROR, null)?.takeIf { it.isNotBlank() }
 
+    // ---- password (salt + PBKDF2 hash only) ----
+
+    fun hasPassword(): Boolean =
+        !sp.getString(KEY_PW_HASH, null).isNullOrEmpty() && !sp.getString(KEY_PW_SALT, null).isNullOrEmpty()
+
+    val passwordSalt: String?
+        get() = sp.getString(KEY_PW_SALT, null)
+
+    val passwordHash: String?
+        get() = sp.getString(KEY_PW_HASH, null)
+
+    val passwordIterations: Int
+        get() = sp.getInt(KEY_PW_ITERATIONS, 120_000)
+
+    fun savePassword(salt: String, hash: String, iterations: Int) {
+        sp.edit()
+            .putString(KEY_PW_SALT, salt)
+            .putString(KEY_PW_HASH, hash)
+            .putInt(KEY_PW_ITERATIONS, iterations)
+            .apply()
+    }
+
     companion object {
         const val DEFAULT_DOH = "https://dns.nextdns.io/ba6bf7"
         private const val KEY_DOH = "doh_url"
@@ -45,5 +68,8 @@ class Prefs(context: Context) {
         private const val KEY_EXCLUDED = "excluded_apps"
         private const val KEY_RUNNING = "running"
         private const val KEY_ERROR = "last_error"
+        private const val KEY_PW_SALT = "pw_salt"
+        private const val KEY_PW_HASH = "pw_hash"
+        private const val KEY_PW_ITERATIONS = "pw_iterations"
     }
 }
