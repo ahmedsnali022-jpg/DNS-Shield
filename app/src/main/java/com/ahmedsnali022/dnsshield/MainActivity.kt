@@ -3,6 +3,8 @@ package com.ahmedsnali022.dnsshield
 import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
+import android.app.admin.DevicePolicyManager
+import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
@@ -41,6 +43,8 @@ class MainActivity : Activity() {
     private var suppressRelock = false
     private var settingsVisible = false
     private var applyingToggle = false
+    private var adminWasActive = false
+    private var batteryWasExempt = false
 
     private var statusView: TextView? = null
     private var detailView: TextView? = null
@@ -69,7 +73,23 @@ class MainActivity : Activity() {
         super.onStart()
         if (!unlocked) {
             if (prefs.hasPassword()) showLock() else showSetPassword()
+            return
         }
+        // Coming back from the device-admin or battery screen: refresh the screen
+        // so it shows the new state instead of the button he just used.
+        if (settingsVisible && (adminActiveNow() != adminWasActive || batteryExemptNow() != batteryWasExempt)) {
+            showSettings()
+        }
+    }
+
+    private fun adminActiveNow(): Boolean {
+        val manager = getSystemService(DevicePolicyManager::class.java) ?: return false
+        return manager.isAdminActive(ComponentName(this, AdminReceiver::class.java))
+    }
+
+    private fun batteryExemptNow(): Boolean {
+        val power = getSystemService(PowerManager::class.java) ?: return false
+        return power.isIgnoringBatteryOptimizations(packageName)
     }
 
     override fun onStop() {
@@ -263,6 +283,7 @@ class MainActivity : Activity() {
         root.addView(privateDns)
         privateDnsView = privateDns
 
+        addAdminBlock(root)
         addBatteryBlock(root)
 
         val toggle = button("Start DNS Shield", 56)
@@ -332,9 +353,47 @@ class MainActivity : Activity() {
         loadApps()
     }
 
+    private fun addAdminBlock(root: LinearLayout) {
+        val active = adminActiveNow()
+        adminWasActive = active
+        val note = TextView(this)
+        note.textSize = 13f
+        note.setPadding(0, dp(16), 0, 0)
+        if (active) {
+            note.text = "Uninstall protection is on. Android will not uninstall DNS Shield until the device admin is turned off in Android settings."
+            note.setTextColor(Color.parseColor("#15803D"))
+            root.addView(note)
+            return
+        }
+        note.text = "Uninstall protection stops DNS Shield being removed. It only does that: no other control over the phone, and the way to remove it is Android settings, Security, Device admin apps."
+        note.setTextColor(Color.parseColor("#666666"))
+        root.addView(note)
+
+        val enable = button("Turn on uninstall protection", 46)
+        enable.textSize = 15f
+        enable.setOnClickListener {
+            val intent = Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN)
+            intent.putExtra(
+                DevicePolicyManager.EXTRA_DEVICE_ADMIN,
+                ComponentName(this, AdminReceiver::class.java)
+            )
+            intent.putExtra(
+                DevicePolicyManager.EXTRA_ADD_EXPLANATION,
+                "This only stops DNS Shield from being uninstalled. It does nothing else to the phone."
+            )
+            suppressRelock = true
+            try {
+                startActivity(intent)
+            } catch (_: Throwable) {
+                suppressRelock = false
+            }
+        }
+        root.addView(enable)
+    }
+
     private fun addBatteryBlock(root: LinearLayout) {
-        val power = getSystemService(PowerManager::class.java)
-        if (power != null && power.isIgnoringBatteryOptimizations(packageName)) return
+        batteryWasExempt = batteryExemptNow()
+        if (batteryWasExempt) return
 
         val note = TextView(this)
         note.text = "Android may stop DNS Shield in the background to save power. Allow it to run without battery limits so it keeps filtering."
