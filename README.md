@@ -8,8 +8,9 @@ A deliberately tiny DNS-only VPN for Android.
 - **DNS is answered over HTTPS (DoH, RFC 8484).** Each UDP:53 query read from the tun is
   sent as an HTTPS POST to the address you set, and the answer is written back. Default:
   `https://dns.nextdns.io/ba6bf7`.
-- **One screen.** DoH address + Save, a big Start/Stop switch, and a list of installed apps with a
-  switch to exclude each one (`addDisallowedApplication` before `establish`). The app opens straight
+- **One screen.** DoH address + Save, a big Start/Stop switch, and a list of installed apps where ON
+  means the app is filtered by DNS Shield and OFF lets it use its own DNS (`addDisallowedApplication`
+  before `establish` for the OFF ones). Every app starts ON, including apps installed later. The app opens straight
   to this screen; a password is created once on the first run and is asked for when the Shield is
   switched off, when an app is taken off the exclude list, and when the DNS address is changed. It is
   stored as a PBKDF2-HMAC-SHA256 hash with a random salt, never in plain text, and can be changed in

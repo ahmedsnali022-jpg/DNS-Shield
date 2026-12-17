@@ -250,7 +250,7 @@ class MainActivity : Activity() {
         toggleButton = toggle
 
         val appsLabel = TextView(this)
-        appsLabel.text = "Apps that skip DNS Shield"
+        appsLabel.text = "Apps filtered by DNS Shield"
         appsLabel.textSize = 16f
         appsLabel.setTypeface(null, Typeface.BOLD)
         appsLabel.setTextColor(Color.parseColor("#111111"))
@@ -258,7 +258,7 @@ class MainActivity : Activity() {
         root.addView(appsLabel)
 
         val appsHint = TextView(this)
-        appsHint.text = "If an app stops working, switch it on here and it will use its own DNS again. Taking an app off this list asks for the password."
+        appsHint.text = "ON means the app goes through DNS Shield. Switch an app off to let it use its own DNS again; switching one off asks for the password. New apps start ON."
         appsHint.textSize = 12f
         appsHint.setTextColor(Color.parseColor("#999999"))
         appsHint.setPadding(0, dp(4), 0, dp(8))
@@ -633,26 +633,31 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun onExcludeChanged(packageName: String, toggle: Switch, wanted: Boolean) {
+    /**
+     * The switch is ON when the app is filtered. ON needs no password: it puts
+     * the app back under the filter. OFF lets the app skip DNS Shield, so it
+     * asks for the password. What is stored is the set of apps that skip.
+     */
+    private fun onFilterChanged(packageName: String, toggle: Switch, filtered: Boolean) {
         if (applyingToggle) return
-        if (wanted == prefs.excludedApps().contains(packageName)) return
+        val filteredNow = !prefs.excludedApps().contains(packageName)
+        if (filtered == filteredNow) return
 
         fun apply() {
-            prefs.setExcluded(packageName, wanted)
+            prefs.setExcluded(packageName, !filtered)
             applyingToggle = true
-            toggle.isChecked = wanted
+            toggle.isChecked = filtered
             applyingToggle = false
             if (prefs.isActive()) restartSoon()
         }
 
-        if (wanted) {
-            // putting an app on the list needs no password
+        if (filtered) {
             apply()
             return
         }
-        // taking an app off the list does
+        // show it back as ON until the password is given
         toggle.isChecked = true
-        askPassword("Taking an app off the exclude list") {
+        askPassword("Letting an app skip DNS Shield") {
             apply()
         }
     }
@@ -736,9 +741,10 @@ class MainActivity : Activity() {
             row.addView(nameView, nameParams)
 
             val toggle = Switch(this)
-            toggle.isChecked = excluded.contains(entry.first)
+            // ON means the app is filtered, so it is checked unless it is on the skip list
+            toggle.isChecked = !excluded.contains(entry.first)
             val pkg = entry.first
-            toggle.setOnCheckedChangeListener { _, isChecked -> onExcludeChanged(pkg, toggle, isChecked) }
+            toggle.setOnCheckedChangeListener { _, isChecked -> onFilterChanged(pkg, toggle, isChecked) }
             row.addView(toggle)
 
             container.addView(row)
