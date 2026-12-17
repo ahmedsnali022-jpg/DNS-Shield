@@ -39,9 +39,6 @@ import android.widget.Toast
 class MainActivity : Activity() {
 
     private lateinit var prefs: Prefs
-    private var unlocked = false
-    private var suppressRelock = false
-    private var settingsVisible = false
     private var applyingToggle = false
     private var adminWasActive = false
     private var batteryWasExempt = false
@@ -67,30 +64,20 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         prefs = Prefs(this)
         askForNotificationPermission()
+        // The app opens straight to the screen. A password is only created once,
+        // on the very first run, and then asked for the three actions below.
+        if (prefs.hasPassword()) showSettings() else showSetPassword()
     }
 
-    override fun onStart() {
-        super.onStart()
-        if (!unlocked) {
-            if (prefs.hasPassword()) showLock() else showSetPassword()
-            return
-        }
-        // Coming back from the device-admin or battery screen: refresh the screen
-        // so it shows the new state instead of the button he just used.
-        if (settingsVisible && (adminActiveNow() != adminWasActive || batteryExemptNow() != batteryWasExempt)) {
+    override fun onResume() {
+        super.onResume()
+        // Coming back from the device-admin, battery or VPN settings screen:
+        // refresh so it shows the new state instead of the button just used.
+        if (statusView != null &&
+            (adminActiveNow() != adminWasActive || batteryExemptNow() != batteryWasExempt)
+        ) {
             showSettings()
         }
-    }
-
-    override fun onStop() {
-        super.onStop()
-        if (suppressRelock) {
-            suppressRelock = false
-            return
-        }
-        unlocked = false
-        settingsVisible = false
-        handler.removeCallbacks(statusTicker)
     }
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
@@ -169,13 +156,12 @@ class MainActivity : Activity() {
     // ---------- first run: set a password ----------
 
     private fun showSetPassword() {
-        settingsVisible = false
         handler.removeCallbacks(statusTicker)
         val root = screen()
         addHeader(
             root,
             "DNS Shield",
-            "Set a password first. It is asked for when the app is opened, when the VPN is stopped, and when any setting is changed."
+            "Choose a password. It is asked for when the Shield is switched off, when an app is taken off the exclude list, and when the DNS address is changed."
         )
 
         val first = passwordField("New password")
@@ -201,7 +187,6 @@ class MainActivity : Activity() {
                 }
                 else -> {
                     PasswordStore.setPassword(prefs, a)
-                    unlocked = true
                     showSettings()
                 }
             }
@@ -211,41 +196,9 @@ class MainActivity : Activity() {
         setContentView(wrapInScroll(root))
     }
 
-    // ---------- the lock ----------
-
-    private fun showLock() {
-        settingsVisible = false
-        handler.removeCallbacks(statusTicker)
-        val root = screen()
-        addHeader(root, "DNS Shield", "Enter the password to open DNS Shield.")
-
-        val field = passwordField("Password")
-        root.addView(field, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(24) })
-
-        val message = messageView()
-        root.addView(message)
-
-        val unlock = button("Unlock")
-        unlock.setOnClickListener {
-            if (PasswordStore.verify(prefs, field.text.toString())) {
-                unlocked = true
-                showSettings()
-            } else {
-                message.text = "Wrong password."
-                message.visibility = View.VISIBLE
-                field.setText("")
-            }
-        }
-        root.addView(unlock)
-
-        setContentView(wrapInScroll(root))
-        field.requestFocus()
-    }
-
     // ---------- the settings screen ----------
 
     private fun showSettings() {
-        settingsVisible = true
         statusView = null
         detailView = null
         privateDnsView = null
@@ -305,7 +258,7 @@ class MainActivity : Activity() {
         root.addView(appsLabel)
 
         val appsHint = TextView(this)
-        appsHint.text = "If an app stops working, switch it on here and it will use its own DNS again. Changing this asks for the password."
+        appsHint.text = "If an app stops working, switch it on here and it will use its own DNS again. Taking an app off this list asks for the password."
         appsHint.textSize = 12f
         appsHint.setTextColor(Color.parseColor("#999999"))
         appsHint.setPadding(0, dp(4), 0, dp(8))
@@ -351,6 +304,7 @@ class MainActivity : Activity() {
         urlHint.setPadding(0, dp(6), 0, 0)
         root.addView(urlHint)
 
+        addChangePasswordBlock(root)
         addAlwaysOnBlock(root)
         addAdminBlock(root)
         addBatteryBlock(root)
@@ -364,6 +318,59 @@ class MainActivity : Activity() {
 
     // ---------- blocks under the settings ----------
 
+    private fun addChangePasswordBlock(root: LinearLayout) {
+        val change = button("Change password", 46)
+        change.textSize = 15f
+        root.addView(change)
+        change.setOnClickListener { showChangePassword() }
+    }
+
+    private fun showChangePassword() {
+        val current = passwordField("Current password")
+        val next = passwordField("New password")
+        val again = passwordField("Repeat new password")
+        val error = messageView()
+        val box = LinearLayout(this)
+        box.orientation = LinearLayout.VERTICAL
+        box.setPadding(dp(20), dp(4), dp(20), 0)
+        box.addView(current)
+        box.addView(next)
+        box.addView(again)
+        box.addView(error)
+
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Change password")
+            .setView(box)
+            .setPositiveButton("Save", null)
+            .setNegativeButton("Cancel", null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val a = next.text.toString()
+                when {
+                    !PasswordStore.verify(prefs, current.text.toString()) -> {
+                        error.text = "The current password is wrong."
+                        error.visibility = View.VISIBLE
+                    }
+                    a.length < 4 -> {
+                        error.text = "Use at least 4 characters."
+                        error.visibility = View.VISIBLE
+                    }
+                    a != again.text.toString() -> {
+                        error.text = "The two new passwords do not match."
+                        error.visibility = View.VISIBLE
+                    }
+                    else -> {
+                        PasswordStore.setPassword(prefs, a)
+                        Toast.makeText(this, "Password changed.", Toast.LENGTH_SHORT).show()
+                        dialog.dismiss()
+                    }
+                }
+            }
+        }
+        dialog.show()
+    }
+
     private fun addAlwaysOnBlock(root: LinearLayout) {
         root.addView(
             noteView(
@@ -374,11 +381,9 @@ class MainActivity : Activity() {
         val open = button("Open Android VPN settings", 46)
         open.textSize = 15f
         open.setOnClickListener {
-            suppressRelock = true
             try {
                 startActivity(Intent(Settings.ACTION_VPN_SETTINGS))
             } catch (_: Throwable) {
-                suppressRelock = false
                 try {
                     startActivity(Intent(Settings.ACTION_SETTINGS))
                 } catch (_: Throwable) {
@@ -419,11 +424,9 @@ class MainActivity : Activity() {
                 DevicePolicyManager.EXTRA_ADD_EXPLANATION,
                 "This only stops DNS Shield from being uninstalled. It does nothing else to the phone."
             )
-            suppressRelock = true
             try {
                 startActivity(intent)
             } catch (_: Throwable) {
-                suppressRelock = false
             }
         }
         root.addView(enable)
@@ -443,7 +446,6 @@ class MainActivity : Activity() {
         val allow = button("Allow background running", 46)
         allow.textSize = 15f
         allow.setOnClickListener {
-            suppressRelock = true
             try {
                 startActivity(
                     Intent(
@@ -586,7 +588,6 @@ class MainActivity : Activity() {
     private fun startVpn() {
         val permission = VpnService.prepare(this)
         if (permission != null) {
-            suppressRelock = true
             startActivityForResult(permission, REQUEST_VPN)
         } else {
             launchService()
@@ -596,7 +597,6 @@ class MainActivity : Activity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == REQUEST_VPN) {
-            suppressRelock = false
             if (resultCode == RESULT_OK) {
                 launchService()
             } else {
@@ -636,13 +636,24 @@ class MainActivity : Activity() {
     private fun onExcludeChanged(packageName: String, toggle: Switch, wanted: Boolean) {
         if (applyingToggle) return
         if (wanted == prefs.excludedApps().contains(packageName)) return
-        toggle.isChecked = !wanted
-        askPassword("Changing which apps skip DNS Shield") {
+
+        fun apply() {
             prefs.setExcluded(packageName, wanted)
             applyingToggle = true
             toggle.isChecked = wanted
             applyingToggle = false
             if (prefs.isActive()) restartSoon()
+        }
+
+        if (wanted) {
+            // putting an app on the list needs no password
+            apply()
+            return
+        }
+        // taking an app off the list does
+        toggle.isChecked = true
+        askPassword("Taking an app off the exclude list") {
+            apply()
         }
     }
 
