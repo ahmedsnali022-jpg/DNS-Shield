@@ -169,7 +169,7 @@ class MainActivity : Activity() {
         root.addView(appsContainer)
 
         val scroll = ScrollView(this)
-        scroll.fillViewport = true
+        scroll.isFillViewport = true
         scroll.addView(
             root,
             ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
