@@ -38,7 +38,7 @@ class DnsVpnService : VpnService() {
                 START_NOT_STICKY
             }
             ACTION_RESTART -> {
-                stopVpn(null)
+                stopVpn(null, false)
                 startVpn()
                 START_STICKY
             }
@@ -66,7 +66,10 @@ class DnsVpnService : VpnService() {
     }
 
     private fun startVpn() {
-        if (tun != null) return
+        if (tun != null) {
+            startForeground(NOTIFICATION_ID, buildNotification("DNS filtering is on"))
+            return
+        }
         stopping.set(false)
         startForeground(NOTIFICATION_ID, buildNotification("Starting..."))
 
@@ -110,6 +113,10 @@ class DnsVpnService : VpnService() {
 
         tun = established
         prefs.setStatus(true, null)
+        try {
+            getSystemService(NotificationManager::class.java).cancel(PROBLEM_NOTIFICATION_ID)
+        } catch (_: Throwable) {
+        }
         updateNotification("DNS filtering is on")
         startReader(established, endpoint)
     }
@@ -154,7 +161,7 @@ class DnsVpnService : VpnService() {
         }
     }
 
-    private fun stopVpn(error: String?) {
+    private fun stopVpn(error: String?, stopService: Boolean = true) {
         stopping.set(true)
         try {
             tun?.close()
@@ -164,7 +171,7 @@ class DnsVpnService : VpnService() {
         readerThread = null
         prefs.setStatus(false, error)
         stopForeground(STOP_FOREGROUND_REMOVE)
-        stopSelf()
+        if (stopService) stopSelf()
     }
 
     private fun fail(message: String) {
@@ -176,7 +183,28 @@ class DnsVpnService : VpnService() {
         }
         tun = null
         stopForeground(STOP_FOREGROUND_REMOVE)
+        notifyProblem(message)
         stopSelf()
+    }
+
+    private fun notifyProblem(message: String) {
+        try {
+            val open = PendingIntent.getActivity(
+                this,
+                0,
+                Intent(this, MainActivity::class.java),
+                PendingIntent.FLAG_IMMUTABLE
+            )
+            val notification = Notification.Builder(this, CHANNEL_ID)
+                .setContentTitle("DNSLock could not start")
+                .setContentText(message)
+                .setSmallIcon(android.R.drawable.stat_notify_error)
+                .setAutoCancel(true)
+                .setContentIntent(open)
+                .build()
+            getSystemService(NotificationManager::class.java).notify(PROBLEM_NOTIFICATION_ID, notification)
+        } catch (_: Throwable) {
+        }
     }
 
     private fun createChannel() {
@@ -222,6 +250,7 @@ class DnsVpnService : VpnService() {
 
         private const val CHANNEL_ID = "dnslock"
         private const val NOTIFICATION_ID = 1
+        private const val PROBLEM_NOTIFICATION_ID = 2
 
         const val VPN_ADDRESS = "10.111.222.2"
         const val DNS_ADDRESS = "10.111.222.1"
