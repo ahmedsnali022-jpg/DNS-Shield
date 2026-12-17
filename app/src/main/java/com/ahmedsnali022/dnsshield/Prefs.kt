@@ -5,7 +5,7 @@ import android.content.SharedPreferences
 
 /**
  * The whole app's state: one DoH address, whether the user wants the VPN on,
- * which apps skip it, the last status the service reported, and the password
+ * which apps skip it, what the service last reported, and the password
  * verifier (never the password itself).
  */
 class Prefs(context: Context) {
@@ -31,13 +31,19 @@ class Prefs(context: Context) {
         sp.edit().putStringSet(KEY_EXCLUDED, next).apply()
     }
 
-    fun setStatus(running: Boolean, error: String?) {
-        sp.edit().putBoolean(KEY_RUNNING, running).putString(KEY_ERROR, error).apply()
+    fun setState(state: String, message: String?) {
+        sp.edit().putString(KEY_STATE, state).putString(KEY_STATE_MESSAGE, message).apply()
     }
 
-    fun isRunning(): Boolean = sp.getBoolean(KEY_RUNNING, false)
+    fun state(): String = sp.getString(KEY_STATE, STATE_STOPPED) ?: STATE_STOPPED
 
-    fun lastError(): String? = sp.getString(KEY_ERROR, null)?.takeIf { it.isNotBlank() }
+    fun stateMessage(): String? = sp.getString(KEY_STATE_MESSAGE, null)?.takeIf { it.isNotBlank() }
+
+    /** The tunnel is up. */
+    fun isRunning(): Boolean = state() == STATE_RUNNING
+
+    /** The tunnel is up, or on its way back up. */
+    fun isActive(): Boolean = state() == STATE_RUNNING || state() == STATE_RECONNECTING
 
     // ---- password (salt + PBKDF2 hash only) ----
 
@@ -63,11 +69,17 @@ class Prefs(context: Context) {
 
     companion object {
         const val DEFAULT_DOH = "https://dns.nextdns.io/ba6bf7"
+
+        const val STATE_STOPPED = "stopped"
+        const val STATE_RUNNING = "running"
+        const val STATE_RECONNECTING = "reconnecting"
+        const val STATE_FAILED = "failed"
+
         private const val KEY_DOH = "doh_url"
         private const val KEY_ENABLED = "enabled"
         private const val KEY_EXCLUDED = "excluded_apps"
-        private const val KEY_RUNNING = "running"
-        private const val KEY_ERROR = "last_error"
+        private const val KEY_STATE = "state"
+        private const val KEY_STATE_MESSAGE = "state_message"
         private const val KEY_PW_SALT = "pw_salt"
         private const val KEY_PW_HASH = "pw_hash"
         private const val KEY_PW_ITERATIONS = "pw_iterations"

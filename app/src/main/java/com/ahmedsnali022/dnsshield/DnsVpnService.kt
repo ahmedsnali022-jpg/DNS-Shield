@@ -8,6 +8,8 @@ import android.content.Intent
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.VpnService
+import android.os.Handler
+import android.os.Looper
 import android.os.ParcelFileDescriptor
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -23,6 +25,9 @@ import java.util.concurrent.RejectedExecutionException
  * its descriptor was closed must never be able to report a failure against the
  * tunnel that replaced it, so every failure is checked against the session that
  * is current at that moment.
+ *
+ * When the tunnel drops while the user wants it on, it is rebuilt on its own
+ * with a short backoff; only after the last attempt is a failure shown.
  */
 class DnsVpnService : VpnService() {
 
@@ -37,13 +42,18 @@ class DnsVpnService : VpnService() {
     private val workers = Executors.newFixedThreadPool(6)
     private val prefs by lazy { Prefs(this) }
 
+    private val handler = Handler(Looper.getMainLooper())
+    private var retry: Runnable? = null
+    private var stableCheck: Runnable? = null
+    private var failures = 0
+
     override fun onCreate() {
         super.onCreate()
         createChannel()
         RingLog.add("service created")
-        if (prefs.isRunning()) {
+        if (prefs.isActive()) {
             // The process was recreated while the VPN was meant to be on.
-            prefs.setStatus(true, null)
+            prefs.setState(Prefs.STATE_RECONNECTING, "Reconnecting after Android restarted the service.")
         }
     }
 
@@ -59,6 +69,8 @@ class DnsVpnService : VpnService() {
                 START_STICKY
             }
             else -> {
+                // a start he asked for begins a fresh set of retries
+                if (intent?.action == ACTION_START) failures = 0
                 startVpn()
                 START_STICKY
             }
@@ -78,6 +90,7 @@ class DnsVpnService : VpnService() {
 
     override fun onDestroy() {
         RingLog.add("service destroyed")
+        cancelTimers()
         closeTunnel()
         workers.shutdownNow()
         super.onDestroy()
@@ -126,14 +139,14 @@ class DnsVpnService : VpnService() {
             null
         }
         if (established == null) {
-            fail("Android did not let the VPN start. Open DNS Shield and press Start again.")
+            retryOrFail("Android did not let the VPN start.")
             return
         }
 
         tun = established
         val current = Session(endpoint)
         session = current
-        prefs.setStatus(true, null)
+        prefs.setState(Prefs.STATE_RUNNING, null)
         RingLog.add("tunnel up, DNS over HTTPS at " + endpoint)
         try {
             getSystemService(NotificationManager::class.java).cancel(PROBLEM_NOTIFICATION_ID)
@@ -141,6 +154,7 @@ class DnsVpnService : VpnService() {
         }
         updateNotification("DNS filtering is on")
         startReader(established, current)
+        scheduleStableCheck()
     }
 
     private fun startReader(fd: ParcelFileDescriptor, current: Session) {
@@ -161,7 +175,7 @@ class DnsVpnService : VpnService() {
                         return@Thread
                     }
                     RingLog.add("read failed: " + (t.message ?: t.javaClass.simpleName))
-                    failSession(current, "Android closed the VPN connection, so DNS Shield stopped.")
+                    retryOrFail("Android closed the VPN connection.")
                     return@Thread
                 }
                 if (length <= 0) {
@@ -170,7 +184,7 @@ class DnsVpnService : VpnService() {
                         return@Thread
                     }
                     RingLog.add("read returned " + length)
-                    failSession(current, "Android closed the VPN connection, so DNS Shield stopped.")
+                    retryOrFail("Android closed the VPN connection.")
                     return@Thread
                 }
                 val packet = buffer.copyOf(length)
@@ -208,16 +222,54 @@ class DnsVpnService : VpnService() {
         thread.start()
     }
 
-    /** Only the tunnel that is current right now may report a failure. */
-    private fun failSession(current: Session, message: String) {
-        if (session !== current) return
-        fail(message)
+    /** Rebuild the tunnel on its own, and only give up after the last attempt. */
+    private fun retryOrFail(message: String) {
+        RingLog.add("tunnel lost: " + message)
+        closeTunnel()
+        if (!prefs.enabled) {
+            fail(message)
+            return
+        }
+        if (failures >= BACKOFF_MS.size) {
+            fail(message)
+            return
+        }
+        val waitMs = BACKOFF_MS[failures]
+        failures++
+        val seconds = (waitMs / 1000).toString()
+        prefs.setState(
+            Prefs.STATE_RECONNECTING,
+            message + "\nTrying again in " + seconds + "s (attempt " + failures + " of " + BACKOFF_MS.size + ")."
+        )
+        updateNotification("Reconnecting in " + seconds + "s")
+        cancelRetry()
+        val runnable = Runnable {
+            retry = null
+            if (prefs.enabled) startVpn() else fail(message)
+        }
+        retry = runnable
+        handler.postDelayed(runnable, waitMs)
+    }
+
+    /** After a minute of real service the retry counter starts fresh. */
+    private fun scheduleStableCheck() {
+        cancelStableCheck()
+        val runnable = Runnable {
+            stableCheck = null
+            if (prefs.isRunning()) {
+                failures = 0
+                RingLog.add("tunnel stable")
+            }
+        }
+        stableCheck = runnable
+        handler.postDelayed(runnable, 60_000)
     }
 
     private fun fail(message: String) {
         RingLog.add("failed: " + message)
+        cancelTimers()
         closeTunnel()
-        prefs.setStatus(false, message + "\n\nLast 20 lines:\n" + RingLog.tail(20))
+        prefs.setState(Prefs.STATE_FAILED, message + "\n\nLast 20 lines:\n" + RingLog.tail(20))
         stopForeground(STOP_FOREGROUND_REMOVE)
         notifyProblem(message)
         stopSelf()
@@ -238,10 +290,27 @@ class DnsVpnService : VpnService() {
         }
     }
 
+    private fun cancelRetry() {
+        retry?.let { handler.removeCallbacks(it) }
+        retry = null
+    }
+
+    private fun cancelStableCheck() {
+        stableCheck?.let { handler.removeCallbacks(it) }
+        stableCheck = null
+    }
+
+    private fun cancelTimers() {
+        cancelRetry()
+        cancelStableCheck()
+    }
+
     private fun stopVpn(error: String?, stopService: Boolean = true, reason: String = "stop requested") {
         RingLog.add(reason)
+        cancelTimers()
         closeTunnel()
-        prefs.setStatus(false, error)
+        failures = 0
+        prefs.setState(if (error == null) Prefs.STATE_STOPPED else Prefs.STATE_FAILED, error)
         stopForeground(STOP_FOREGROUND_REMOVE)
         if (stopService) stopSelf()
     }
@@ -320,6 +389,8 @@ class DnsVpnService : VpnService() {
         private const val CHANNEL_ID = "dnsshield"
         private const val NOTIFICATION_ID = 1
         private const val PROBLEM_NOTIFICATION_ID = 2
+
+        private val BACKOFF_MS = longArrayOf(3_000, 10_000, 30_000, 60_000, 120_000)
 
         const val VPN_ADDRESS = "10.111.222.2"
         const val DNS_ADDRESS = "10.111.222.1"

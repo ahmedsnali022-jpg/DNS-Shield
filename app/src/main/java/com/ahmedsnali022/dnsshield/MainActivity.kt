@@ -10,13 +10,13 @@ import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.Drawable
+import android.net.Uri
 import android.net.VpnService
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
-import android.net.Uri
 import android.provider.Settings
 import android.text.InputType
 import android.view.Gravity
@@ -82,16 +82,6 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun adminActiveNow(): Boolean {
-        val manager = getSystemService(DevicePolicyManager::class.java) ?: return false
-        return manager.isAdminActive(ComponentName(this, AdminReceiver::class.java))
-    }
-
-    private fun batteryExemptNow(): Boolean {
-        val power = getSystemService(PowerManager::class.java) ?: return false
-        return power.isIgnoringBatteryOptimizations(packageName)
-    }
-
     override fun onStop() {
         super.onStop()
         if (suppressRelock) {
@@ -144,6 +134,15 @@ class MainActivity : Activity() {
         view.setTextColor(Color.parseColor("#B91C1C"))
         view.setPadding(0, dp(8), 0, 0)
         view.visibility = View.GONE
+        return view
+    }
+
+    private fun noteView(text: String, color: String): TextView {
+        val view = TextView(this)
+        view.text = text
+        view.textSize = 13f
+        view.setTextColor(Color.parseColor(color))
+        view.setPadding(0, dp(12), 0, 0)
         return view
     }
 
@@ -283,13 +282,39 @@ class MainActivity : Activity() {
         root.addView(privateDns)
         privateDnsView = privateDns
 
-        addAdminBlock(root)
-        addBatteryBlock(root)
+        if (lockdownEnabled()) {
+            root.addView(
+                noteView(
+                    "Android's \"Block connections without VPN\" is on. DNS Shield carries only DNS, so that setting blocks every other connection on the phone. Turn it off in Android's VPN settings.",
+                    "#B91C1C"
+                )
+            )
+        }
 
         val toggle = button("Start DNS Shield", 56)
         toggle.setOnClickListener { onToggleClicked() }
         root.addView(toggle)
         toggleButton = toggle
+
+        val appsLabel = TextView(this)
+        appsLabel.text = "Apps that skip DNS Shield"
+        appsLabel.textSize = 16f
+        appsLabel.setTypeface(null, Typeface.BOLD)
+        appsLabel.setTextColor(Color.parseColor("#111111"))
+        appsLabel.setPadding(0, dp(30), 0, 0)
+        root.addView(appsLabel)
+
+        val appsHint = TextView(this)
+        appsHint.text = "If an app stops working, switch it on here and it will use its own DNS again. Changing this asks for the password."
+        appsHint.textSize = 12f
+        appsHint.setTextColor(Color.parseColor("#999999"))
+        appsHint.setPadding(0, dp(4), 0, dp(8))
+        root.addView(appsHint)
+
+        val container = LinearLayout(this)
+        container.orientation = LinearLayout.VERTICAL
+        root.addView(container)
+        appsContainer = container
 
         val urlLabel = TextView(this)
         urlLabel.text = "DNS over HTTPS address"
@@ -326,25 +351,9 @@ class MainActivity : Activity() {
         urlHint.setPadding(0, dp(6), 0, 0)
         root.addView(urlHint)
 
-        val appsLabel = TextView(this)
-        appsLabel.text = "Apps that skip DNS Shield"
-        appsLabel.textSize = 16f
-        appsLabel.setTypeface(null, Typeface.BOLD)
-        appsLabel.setTextColor(Color.parseColor("#111111"))
-        appsLabel.setPadding(0, dp(30), 0, 0)
-        root.addView(appsLabel)
-
-        val appsHint = TextView(this)
-        appsHint.text = "Switch an app on to let it use its own DNS. Changing this asks for the password."
-        appsHint.textSize = 12f
-        appsHint.setTextColor(Color.parseColor("#999999"))
-        appsHint.setPadding(0, dp(4), 0, dp(8))
-        root.addView(appsHint)
-
-        val container = LinearLayout(this)
-        container.orientation = LinearLayout.VERTICAL
-        root.addView(container)
-        appsContainer = container
+        addAlwaysOnBlock(root)
+        addAdminBlock(root)
+        addBatteryBlock(root)
 
         setContentView(wrapInScroll(root))
         updateStatus()
@@ -353,21 +362,50 @@ class MainActivity : Activity() {
         loadApps()
     }
 
+    // ---------- blocks under the settings ----------
+
+    private fun addAlwaysOnBlock(root: LinearLayout) {
+        root.addView(
+            noteView(
+                "To keep it always on: open Android's VPN settings, tap the gear next to DNS Shield and turn on Always-on VPN. Do not turn on \"Block connections without VPN\"; DNS Shield carries DNS only, so that would cut the rest of the phone off.",
+                "#666666"
+            )
+        )
+        val open = button("Open Android VPN settings", 46)
+        open.textSize = 15f
+        open.setOnClickListener {
+            suppressRelock = true
+            try {
+                startActivity(Intent(Settings.ACTION_VPN_SETTINGS))
+            } catch (_: Throwable) {
+                suppressRelock = false
+                try {
+                    startActivity(Intent(Settings.ACTION_SETTINGS))
+                } catch (_: Throwable) {
+                }
+            }
+        }
+        root.addView(open)
+    }
+
     private fun addAdminBlock(root: LinearLayout) {
         val active = adminActiveNow()
         adminWasActive = active
-        val note = TextView(this)
-        note.textSize = 13f
-        note.setPadding(0, dp(16), 0, 0)
         if (active) {
-            note.text = "Uninstall protection is on. Android will not uninstall DNS Shield until the device admin is turned off in Android settings."
-            note.setTextColor(Color.parseColor("#15803D"))
-            root.addView(note)
+            root.addView(
+                noteView(
+                    "Uninstall protection is on. Android will not uninstall DNS Shield until the device admin is turned off in Android settings.",
+                    "#15803D"
+                )
+            )
             return
         }
-        note.text = "Uninstall protection stops DNS Shield being removed. It only does that: no other control over the phone, and the way to remove it is Android settings, Security, Device admin apps."
-        note.setTextColor(Color.parseColor("#666666"))
-        root.addView(note)
+        root.addView(
+            noteView(
+                "Uninstall protection stops DNS Shield being removed. It does only that: no other control over the phone, and the way to remove it is Android settings, Security, Device admin apps.",
+                "#666666"
+            )
+        )
 
         val enable = button("Turn on uninstall protection", 46)
         enable.textSize = 15f
@@ -395,12 +433,12 @@ class MainActivity : Activity() {
         batteryWasExempt = batteryExemptNow()
         if (batteryWasExempt) return
 
-        val note = TextView(this)
-        note.text = "Android may stop DNS Shield in the background to save power. Allow it to run without battery limits so it keeps filtering."
-        note.textSize = 13f
-        note.setTextColor(Color.parseColor("#B45309"))
-        note.setPadding(0, dp(14), 0, 0)
-        root.addView(note)
+        root.addView(
+            noteView(
+                "Android may stop DNS Shield in the background to save power. Allow it to run without battery limits so it keeps filtering.",
+                "#B45309"
+            )
+        )
 
         val allow = button("Allow background running", 46)
         allow.textSize = 15f
@@ -423,25 +461,49 @@ class MainActivity : Activity() {
         root.addView(allow)
     }
 
+    private fun adminActiveNow(): Boolean {
+        val manager = getSystemService(DevicePolicyManager::class.java) ?: return false
+        return manager.isAdminActive(ComponentName(this, AdminReceiver::class.java))
+    }
+
+    private fun batteryExemptNow(): Boolean {
+        val power = getSystemService(PowerManager::class.java) ?: return false
+        return power.isIgnoringBatteryOptimizations(packageName)
+    }
+
+    private fun lockdownEnabled(): Boolean {
+        return try {
+            Settings.Secure.getInt(contentResolver, "always_on_vpn_lockdown", 0) == 1
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
     // ---------- status ----------
 
     private fun updateStatus() {
         val status = statusView ?: return
         val detail = detailView ?: return
         val toggle = toggleButton ?: return
-        val running = prefs.isRunning()
-        val error = prefs.lastError()
-        when {
-            running -> {
+        val state = prefs.state()
+        val message = prefs.stateMessage()
+        when (state) {
+            Prefs.STATE_RUNNING -> {
                 status.text = "\u25CF Running"
                 status.setTextColor(Color.parseColor("#15803D"))
                 detail.text = "All DNS queries are going to " + prefs.dohUrl
                 toggle.text = "Stop DNS Shield"
             }
-            error != null -> {
+            Prefs.STATE_RECONNECTING -> {
+                status.text = "\u25CF Reconnecting"
+                status.setTextColor(Color.parseColor("#B45309"))
+                detail.text = message ?: "The tunnel dropped. Rebuilding it."
+                toggle.text = "Stop DNS Shield"
+            }
+            Prefs.STATE_FAILED -> {
                 status.text = "\u25CF Failed"
                 status.setTextColor(Color.parseColor("#B91C1C"))
-                detail.text = error
+                detail.text = message ?: "DNS Shield stopped."
                 toggle.text = "Try again"
             }
             else -> {
@@ -451,7 +513,7 @@ class MainActivity : Activity() {
                 toggle.text = "Start DNS Shield"
             }
         }
-        updatePrivateDnsNote(running)
+        updatePrivateDnsNote(state == Prefs.STATE_RUNNING)
     }
 
     private fun updatePrivateDnsNote(running: Boolean) {
@@ -509,7 +571,7 @@ class MainActivity : Activity() {
     }
 
     private fun onToggleClicked() {
-        if (prefs.isRunning()) {
+        if (prefs.isActive()) {
             askPassword("Stopping DNS Shield") {
                 prefs.enabled = false
                 val intent = Intent(this, DnsVpnService::class.java).setAction(DnsVpnService.ACTION_STOP)
@@ -539,7 +601,7 @@ class MainActivity : Activity() {
                 launchService()
             } else {
                 prefs.enabled = false
-                prefs.setStatus(false, "Android did not give permission to start the VPN.")
+                prefs.setState(Prefs.STATE_FAILED, "Android did not give permission to start the VPN.")
                 updateStatus()
             }
         }
@@ -566,7 +628,7 @@ class MainActivity : Activity() {
         askPassword("Changing the DNS address") {
             prefs.dohUrl = typed
             Toast.makeText(this, "Saved", Toast.LENGTH_SHORT).show()
-            if (prefs.isRunning()) restartSoon()
+            if (prefs.isActive()) restartSoon()
             updateStatus()
         }
     }
@@ -580,7 +642,7 @@ class MainActivity : Activity() {
             applyingToggle = true
             toggle.isChecked = wanted
             applyingToggle = false
-            if (prefs.isRunning()) restartSoon()
+            if (prefs.isActive()) restartSoon()
         }
     }
 
@@ -589,7 +651,7 @@ class MainActivity : Activity() {
         restartPending = true
         handler.postDelayed({
             restartPending = false
-            if (!prefs.isRunning()) return@postDelayed
+            if (!prefs.isActive()) return@postDelayed
             val intent = Intent(this, DnsVpnService::class.java).setAction(DnsVpnService.ACTION_RESTART)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 startForegroundService(intent)
