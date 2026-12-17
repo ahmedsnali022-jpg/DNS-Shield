@@ -15,12 +15,26 @@ android {
         versionName = "1.3"
     }
 
+    // The signing key never lives in the repo. CI writes it from repository secrets
+    // and points DNS_KEYSTORE_PROPS at the properties file it created.
+    val dnsKeystoreProps = java.util.Properties().apply {
+        val envPath = System.getenv("DNS_KEYSTORE_PROPS")
+        val f = if (envPath != null) java.io.File(envPath) else rootProject.file("keystore.properties")
+        if (f.exists()) f.inputStream().use { load(it) }
+    }
+    val dnsStore: java.io.File? = dnsKeystoreProps.getProperty("storeFile")?.let {
+        val f = java.io.File(it)
+        if (f.isAbsolute) f else rootProject.file(it)
+    }
+
     signingConfigs {
-        create("release") {
-            storeFile = file("dnsshield-release.jks")
-            storePassword = "dnslock2026"
-            keyAlias = "dnslock"
-            keyPassword = "dnslock2026"
+        if (dnsStore != null && dnsStore.exists()) {
+            create("release") {
+                storeFile = dnsStore
+                storePassword = dnsKeystoreProps.getProperty("storePassword")
+                keyAlias = dnsKeystoreProps.getProperty("keyAlias")
+                keyPassword = dnsKeystoreProps.getProperty("keyPassword")
+            }
         }
     }
 
@@ -28,7 +42,7 @@ android {
         release {
             isMinifyEnabled = false
             isShrinkResources = false
-            signingConfig = signingConfigs.getByName("release")
+            if (dnsStore != null && dnsStore.exists()) signingConfig = signingConfigs.getByName("release")
         }
     }
 
